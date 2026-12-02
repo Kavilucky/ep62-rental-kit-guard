@@ -1,0 +1,895 @@
+{
+  "name": "rental_kit_guard_ep62",
+  "nodes": [
+    {
+      "id": "tg-trigger",
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "updates": [
+          "message",
+          "callback_query"
+        ],
+        "additionalFields": {}
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": ""
+        }
+      }
+    },
+    {
+      "id": "route",
+      "name": "Route",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Эп. 62: разбор входящего события. Те же функции, что в validate_logic.mjs.\nfunction parseExtend(text) {\n  const m = /^\\/extend(?:@\\w+)?\\s+(\\d{1,9})\\s+(\\d{1,2})\\s*$/i.exec(String(text || '').trim());\n  if (!m) return null;\n  const hours = Number(m[2]);\n  if (hours < 1 || hours > 72) return null;\n  return { rentalId: Number(m[1]), hours };\n}\n\nfunction parseReturnCaption(text) {\n  const m = /^R-?(\\d{1,9})$/i.exec(String(text || '').trim());\n  return m ? { rentalId: Number(m[1]) } : null;\n}\n\nfunction isAdmin(fromId, adminId) {\n  return String(fromId) !== '' && String(fromId) !== '0' && String(fromId) === String(adminId);\n}\n\nconst u = $input.first().json;\nif (u.callback_query) {\n  const cq = u.callback_query;\n  const m = /^ok:(\\d+)$/.exec(cq.data || '');\n  return [{ json: { kind: 'callback', checkId: m ? Number(m[1]) : 0, fromId: cq.from.id, chatId: (cq.message && cq.message.chat && cq.message.chat.id) || cq.from.id, admin: isAdmin(cq.from.id, $env.ADMIN_CHAT_ID) } }];\n}\nconst msg = u.message;\nif (!msg) return [{ json: { kind: 'ignore' } }];\nconst chatId = msg.chat.id;\nconst help = 'Команды: /extend НОМЕР_АРЕНДЫ ЧАСЫ (продление) или фото открытого кейса с подписью R1001 (приёмка возврата).';\nif (Array.isArray(msg.photo) && msg.photo.length) {\n  const c = parseReturnCaption(msg.caption);\n  if (!c) return [{ json: { kind: 'help', chatId, text: 'К фото нужна подпись с номером аренды, например R1001.' } }];\n  const best = msg.photo[msg.photo.length - 1];\n  return [{ json: { kind: 'photo', chatId, messageId: msg.message_id, fileId: best.file_id, rentalId: c.rentalId } }];\n}\nconst e = parseExtend(msg.text);\nif (e) return [{ json: { kind: 'extend', chatId, rentalId: e.rentalId, hours: e.hours } }];\nreturn [{ json: { kind: 'help', chatId, text: help } }];"
+      }
+    },
+    {
+      "id": "switch",
+      "name": "Switch",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        520,
+        300
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "sw-extend",
+                    "leftValue": "={{ $json.kind }}",
+                    "rightValue": "extend",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "extend"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "sw-photo",
+                    "leftValue": "={{ $json.kind }}",
+                    "rightValue": "photo",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "photo"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "sw-callback",
+                    "leftValue": "={{ $json.kind }}",
+                    "rightValue": "callback",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "callback"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "id": "sw-help",
+                    "leftValue": "={{ $json.kind }}",
+                    "rightValue": "help",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "help"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "try-ext",
+      "name": "Try Extend",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        800,
+        -160
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT request_extension($1::bigint, $2::int, $3::int) AS r;",
+        "options": {
+          "queryReplacement": "={{ [ $json.rentalId, $json.hours, Number($env.HOLD_MINUTES || 5) ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": ""
+        }
+      }
+    },
+    {
+      "id": "ext-reply",
+      "name": "Extend Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1060,
+        -160
+      ],
+      "parameters": {
+        "jsCode": "// Текст ответа по итогу продления.\nconst r = $json.r || {};\nlet text;\nif (r.ok) {\n  const until = new Date(r.hold_until);\n  const hh = String(until.getHours()).padStart(2, '0') + ':' + String(until.getMinutes()).padStart(2, '0');\n  text = 'Слот на ' + r.hours + ' ч удержан до ' + hh + '. Оплатите продление до этого времени, иначе слот освободится.';\n} else if (r.reason === 'busy') {\n  text = 'Это время уже занято другой бронью. Продлить на этот срок нельзя.';\n} else {\n  text = 'Аренда не найдена или уже закрыта.';\n}\nreturn [{ json: { text } }];"
+      }
+    },
+    {
+      "id": "send-ext",
+      "name": "Send Extend",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1320,
+        -160
+      ],
+      "parameters": {
+        "chatId": "={{ $('Route').first().json.chatId }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": ""
+        }
+      }
+    },
+    {
+      "id": "load-rental",
+      "name": "Load Rental",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        800,
+        80
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT r.id, r.tool_id, t.title, COALESCE(json_agg(k.item_code ORDER BY k.item_code) FILTER (WHERE k.item_code IS NOT NULL), '[]'::json) AS required FROM rentals r JOIN tools t ON t.id = r.tool_id LEFT JOIN kit_templates k ON k.tool_id = r.tool_id WHERE r.id = $1::bigint AND r.returned_at IS NULL GROUP BY r.id, t.title;",
+        "options": {
+          "queryReplacement": "={{ [ $json.rentalId ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": ""
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "rental-found",
+      "name": "Rental Found",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1060,
+        80
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "if-rental",
+              "leftValue": "={{ !!$json.id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "no-rental",
+      "name": "No Rental Reply",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1320,
+        -40
+      ],
+      "parameters": {
+        "chatId": "={{ $('Route').first().json.chatId }}",
+        "text": "Аренда с таким номером не найдена или уже закрыта. Проверьте подпись, например R1001.",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": ""
+        }
+      }
+    },
+    {
+      "id": "get-photo",
+      "name": "Get Photo",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1320,
+        160
+      ],
+      "parameters": {
+        "resource": "file",
+        "fileId": "={{ $('Route').first().json.fileId }}",
+        "download": true
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": ""
+        }
+      }
+    },
+    {
+      "id": "measure",
+      "name": "Measure",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1580,
+        160
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://gate:8080/measure",
+        "sendBody": true,
+        "contentType": "binaryData",
+        "inputDataFieldName": "data",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "gate-verdict",
+      "name": "Gate Verdict",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1840,
+        160
+      ],
+      "parameters": {
+        "jsCode": "// Эп. 62: ловушка 2, шаг A. Шлюз резкости и света ДО vision-модели. Те же функции, что в validate_logic.mjs.\nfunction gateVerdict(m, thr = { sharpMin: 60, lightMin: 60, lightMax: 215 }) {\n  const sharp = Number(m && m.sharp);\n  const light = Number(m && m.light);\n  if (!Number.isFinite(sharp) || !Number.isFinite(light)) {\n    return { ok: false, code: 'error', ask: 'Не удалось измерить снимок. Отправьте фото ещё раз.' };\n  }\n  if (sharp < thr.sharpMin) return { ok: false, code: 'blur', ask: 'Снимок смазан. Снимите кейс ещё раз, держите телефон ровно.' };\n  if (light < thr.lightMin) return { ok: false, code: 'dark', ask: 'Снимок слишком тёмный. Включите свет и снимите кейс ещё раз.' };\n  if (light > thr.lightMax) return { ok: false, code: 'bright', ask: 'Снимок пересвечен. Уберите блик и снимите кейс ещё раз.' };\n  return { ok: true, code: 'pass', ask: null };\n}\n\nconst m = $input.first().json;\nconst thr = { sharpMin: Number($env.SHARP_MIN || 60), lightMin: Number($env.LIGHT_MIN || 60), lightMax: Number($env.LIGHT_MAX || 215) };\nconst r = gateVerdict(m, thr);\n// картинка нужна следующему узлу: возвращаем ссылку на бинарные данные из Get Photo\nreturn [{ json: { ...r, sharp: m.sharp, light: m.light }, binary: $('Get Photo').first().binary }];"
+      }
+    },
+    {
+      "id": "gate-ok",
+      "name": "Gate OK",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2100,
+        160
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "if-gate",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "retake",
+      "name": "Retake Reply",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2360,
+        40
+      ],
+      "parameters": {
+        "chatId": "={{ $('Route').first().json.chatId }}",
+        "text": "={{ $json.ask }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": ""
+        }
+      }
+    },
+    {
+      "id": "prep",
+      "name": "Prepare Image",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2360,
+        280
+      ],
+      "parameters": {
+        "jsCode": "// Картинка в base64 для Ollama\nconst buf = await this.helpers.getBinaryDataBuffer(0, 'data');\nreturn [{ json: { imageB64: buf.toString('base64') } }];"
+      }
+    },
+    {
+      "id": "ollama",
+      "name": "Ollama Read Kit",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2620,
+        280
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://ollama:11434/api/generate",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: $env.OLLAMA_MODEL || 'qwen2.5vl', stream: false, format: 'json', prompt: 'This is an open equipment rental case. For each item code in the list report true if the item is clearly visible in the case, otherwise false. Item codes: ' + (($('Load Rental').first().json.required || []).join(', ')) + '. Return one JSON object with the item codes as keys and boolean values. No other text.', images: [$json.imageB64] }) }}",
+        "options": {
+          "timeout": 180000
+        }
+      }
+    },
+    {
+      "id": "kit",
+      "name": "Compare Kit",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2880,
+        280
+      ],
+      "parameters": {
+        "jsCode": "// Эп. 62: ловушка 2, шаг B. Сверка найденного моделью со списком комплектности из PostgreSQL.\nfunction normCode(s) {\n  return String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9_]/g, '');\n}\n\nfunction compareKit(found, required) {\n  const f = {};\n  Object.keys(found || {}).forEach((k) => { f[normCode(k)] = found[k] === true || found[k] === 'true'; });\n  const missing = required.filter((code) => f[normCode(code)] !== true);\n  return { ok: missing.length === 0, missing, seen: required.filter((c) => f[normCode(c)] === true) };\n}\n\nconst route = $('Route').first().json;\nconst rental = $('Load Rental').first().json;\nconst required = Array.isArray(rental.required) ? rental.required : [];\nconst gate = $('Gate Verdict').first().json;\nlet found = {};\ntry { found = JSON.parse($json.response || '{}'); } catch (e) { found = {}; }\nconst r = compareKit(found, required);\nreturn [{ json: { rentalId: route.rentalId, chatId: route.chatId, messageId: route.messageId, sharp: gate.sharp, light: gate.light, found, missing: r.missing, ok: r.ok, title: rental.title } }];"
+      }
+    },
+    {
+      "id": "save",
+      "name": "Save Check",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        3140,
+        280
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO return_checks (rental_id, chat_id, message_id, sharp, light, found, missing) VALUES ($1::bigint, $2::bigint, $3::bigint, $4::numeric, $5::numeric, $6::jsonb, $7::text[]) ON CONFLICT (chat_id, message_id) DO UPDATE SET sharp = EXCLUDED.sharp, light = EXCLUDED.light, found = EXCLUDED.found, missing = EXCLUDED.missing RETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [ $json.rentalId, $json.chatId, $json.messageId, $json.sharp, $json.light, JSON.stringify($json.found), '{' + $json.missing.join(',') + '}' ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": ""
+        }
+      }
+    },
+    {
+      "id": "admin-text",
+      "name": "Admin Text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3400,
+        280
+      ],
+      "parameters": {
+        "jsCode": "// Текст для администратора: что недостаёт и кнопка подтверждения (кнопку ставит узел Telegram ниже).\nconst c = $('Compare Kit').first().json;\nconst id = $json.id;\nconst lines = ['Приёмка возврата: аренда ' + c.rentalId + ' (' + c.title + ').'];\nlines.push(c.ok ? 'По фото комплект полный.' : 'Недостаёт по фото: ' + c.missing.join(', ') + '.');\nlines.push('Решение за администратором: проверьте кейс и подтвердите кнопкой.');\nreturn [{ json: { text: lines.join('\\n'), checkId: id } }];"
+      }
+    },
+    {
+      "id": "notify",
+      "name": "Notify Admin",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        3660,
+        280
+      ],
+      "parameters": {
+        "chatId": "={{ $env.ADMIN_CHAT_ID }}",
+        "text": "={{ $json.text }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "Подтвердить приёмку",
+                    "additionalFields": {
+                      "callback_data": "={{ 'ok:' + $json.checkId }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": ""
+        }
+      }
+    },
+    {
+      "id": "admin-if",
+      "name": "Admin Only",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        800,
+        520
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "if-admin",
+              "leftValue": "={{ $json.admin }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "deny",
+      "name": "Deny Reply",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1060,
+        600
+      ],
+      "parameters": {
+        "chatId": "={{ $('Route').first().json.chatId }}",
+        "text": "Подтверждать приёмку может только администратор.",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": ""
+        }
+      }
+    },
+    {
+      "id": "confirm",
+      "name": "Confirm Check",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1060,
+        440
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE return_checks SET status = 'accepted', accepted_by = $2::bigint WHERE id = $1::bigint AND status = 'review' RETURNING id, rental_id, missing;",
+        "options": {
+          "queryReplacement": "={{ [ $('Route').first().json.checkId, $('Route').first().json.fromId ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": ""
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "confirm-reply",
+      "name": "Confirm Reply",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1320,
+        440
+      ],
+      "parameters": {
+        "chatId": "={{ $('Route').first().json.chatId }}",
+        "text": "={{ $json.id ? 'Приёмка подтверждена администратором.' + (($json.missing || []).length ? ' Недостаёт: ' + $json.missing.join(', ') + '.' : '') : 'Эта приёмка уже подтверждена или не найдена.' }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": ""
+        }
+      }
+    },
+    {
+      "id": "help",
+      "name": "Help Reply",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        800,
+        700
+      ],
+      "parameters": {
+        "chatId": "={{ $('Route').first().json.chatId }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": ""
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route": {
+      "main": [
+        [
+          {
+            "node": "Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch": {
+      "main": [
+        [
+          {
+            "node": "Try Extend",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Load Rental",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Admin Only",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Help Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Try Extend": {
+      "main": [
+        [
+          {
+            "node": "Extend Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extend Reply": {
+      "main": [
+        [
+          {
+            "node": "Send Extend",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Rental": {
+      "main": [
+        [
+          {
+            "node": "Rental Found",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rental Found": {
+      "main": [
+        [
+          {
+            "node": "Get Photo",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No Rental Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Photo": {
+      "main": [
+        [
+          {
+            "node": "Measure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Measure": {
+      "main": [
+        [
+          {
+            "node": "Gate Verdict",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gate Verdict": {
+      "main": [
+        [
+          {
+            "node": "Gate OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gate OK": {
+      "main": [
+        [
+          {
+            "node": "Prepare Image",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Retake Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Image": {
+      "main": [
+        [
+          {
+            "node": "Ollama Read Kit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama Read Kit": {
+      "main": [
+        [
+          {
+            "node": "Compare Kit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compare Kit": {
+      "main": [
+        [
+          {
+            "node": "Save Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Check": {
+      "main": [
+        [
+          {
+            "node": "Admin Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Admin Text": {
+      "main": [
+        [
+          {
+            "node": "Notify Admin",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Admin Only": {
+      "main": [
+        [
+          {
+            "node": "Confirm Check",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Deny Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Confirm Check": {
+      "main": [
+        [
+          {
+            "node": "Confirm Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": []
+}
